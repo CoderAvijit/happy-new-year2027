@@ -10,7 +10,7 @@ test('local countdown rolls over without displaying zero or negative time',()=>{
 })
 test('strings attach before lift and 7 settles at the landing cue',()=>{
   assert.equal(sceneAt(0).lift,0)
-  assert.equal(sceneAt(2.5).attached,1)
+  assert.equal(sceneAt(1.35).attached,1)
   let old=0
   for(let t=0;t<7;t+=1/60){
     const state=sceneAt(t)
@@ -19,7 +19,7 @@ test('strings attach before lift and 7 settles at the landing cue',()=>{
     if(t<landing)assert.equal(state.flash,0)
     old=state.lift
   }
-  assert.equal(sceneAt(5.41).lift,1)
+  assert.equal(sceneAt(2.95).lift,1)
   assert.equal(sceneAt(landing).arrived,true)
   assert.equal(sceneAt(landing).flash,1)
   assert.ok(Math.abs(sceneAt(landing).drop)<1e-6)

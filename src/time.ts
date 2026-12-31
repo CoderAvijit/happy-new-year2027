@@ -1,5 +1,7 @@
 export const midnight = new Date(2027, 0, 1).getTime()
-export const landing = 6.5
+// Shorter playback, with the same relative lift, flight and landing cues.
+export const landing = 3.5
+export const cueTime = (t:number) => t * (6.5 / landing)
 
 export function left(now: number, target = midnight) {
   const total = Math.max(0, Math.ceil((target - now) / 1000))
@@ -13,13 +15,14 @@ export function ease(n: number) {
 }
 // All positions derive from one clock, so a dropped frame cannot detach a string.
 export function sceneAt(t: number) {
-  const lift = clamp((t-2.55)/2.85)
-  const drop = clamp((t-5.15)/(landing-5.15))
+  const cue = cueTime(t)
+  const lift = clamp((cue-2.55)/2.85)
+  const drop = clamp((cue-5.15)/1.35)
   const settle = Math.max(0,t-landing)
   return {
     lift: lift**1.65,
     drop: drop < 1 ? (1-drop**1.9) : -0.037*Math.sin(settle*17)*Math.exp(-settle*6),
-    attached: ease((t-1.8)/.68),
+    attached: ease((cue-1.8)/.68),
     arrived: t >= landing,
     flash: t >= landing ? Math.exp(-settle*3.4) : 0
   }

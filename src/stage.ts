@@ -1,6 +1,6 @@
 import {Effects} from './effects'
-import {goldDigit,balloonSkin,colors,type Digit} from './materials'
-import {clamp,ease,landing,midnight,sceneAt} from './time'
+import {goldX,colors,type Digit} from './materials'
+import {cueTime,ease,landing,midnight,sceneAt} from './time'
 
 type Point={x:number,y:number}
 type Hit=Point & {r:number,id:number,color:number}
@@ -13,8 +13,14 @@ const frames: [number,number,number,number,number][]=[
 export class Stage {
   private fx=new Effects()
   private c:CanvasRenderingContext2D
-  private digits = new Map<Digit,HTMLCanvasElement>()
-  private skins = colors.map((_,i)=>balloonSkin(i))
+  private atlas = new Image()
+  private watchdog=0
+  private lastCallback=0
+  private due=0
+  private busyUntil=0
+  private slow=false
+  private maxQuality=1
+  private overlay=false
   private hits:Hit[]=[]
   private popped=new Map<number,number>()
   private start=performance.now()
@@ -36,7 +42,8 @@ export class Stage {
   private observer:ResizeObserver
   constructor(private canvas:HTMLCanvasElement,private anchor:HTMLElement,private onLand:(done:boolean)=>void,private play:(kind:'pop'|'fire'|'land')=>void){
     this.c=canvas.getContext('2d')!
-    for(const d of ['0','2','6','7'] as Digit[])this.digits.set(d,goldDigit(d))
+    this.atlas.onload=()=>{if(!document.hidden)this.paint(0)}
+    this.atlas.src='/celebration.webp'
     const opts={signal:this.abort.signal}
     this.observer=new ResizeObserver(this.resize)
     this.observer.observe(canvas);this.observer.observe(anchor)
@@ -48,20 +55,54 @@ export class Stage {
     this.m.addEventListener('change',this.replay,opts)
     this.replay()
   }
-  destroy(){this.abort.abort();this.observer.disconnect();cancelAnimationFrame(this.raf)}
+  destroy(){
+    this.atlas.onload=null
+    this.abort.abort();this.observer.disconnect();this.stop()
+  }
+  setOverlay(open:boolean){
+    this.overlay=open
+    this.due=0
+  }
   private resize=()=>{
     const box=this.anchor.getBoundingClientRect()
-    this.w=this.canvas.clientWidth; this.h=this.canvas.clientHeight
-    this.size=box.width;this.y=box.top+box.height/2
-    const dpr=Math.min(devicePixelRatio||1,2,Math.sqrt(2900000/(this.w*this.h)))
-    this.canvas.width=Math.round(this.w*dpr);this.canvas.height=Math.round(this.h*dpr)
-    this.c.setTransform(dpr,0,0,dpr,0,0)
-    this.fx.quality=this.w<700?.68:1
+    const w=this.canvas.clientWidth,h=this.canvas.clientHeight
+    if(w===this.w&&h===this.h&&this.size===box.width&&this.y===box.top+box.height/2)return
+    this.w=w;this.h=h;this.size=box.width;this.y=box.top+box.height/2
+    this.maxQuality=Math.min(w<700?.72:1,(navigator.hardwareConcurrency||6)<=4?.65:1)
+    this.fx.quality=this.slow?.38:this.maxQuality
+    this.resolution()
     if(this.m.matches)this.paint(0)
   }
-  private visible=()=>{
+  private resolution(){
+    const {w,h}=this
+    if(w<=0||h<=0)return
+    const budget=this.slow?630000:this.maxQuality<1?950000:1570000
+    const dpr=Math.min(devicePixelRatio||1,this.slow?1:1.5,Math.sqrt(budget/(w*h)))
+    const width=Math.round(w*dpr),height=Math.round(h*dpr)
+    if(this.canvas.width!==width||this.canvas.height!==height){
+      this.canvas.width=width;this.canvas.height=height
+      this.c.setTransform(width/w,0,0,height/h,0,0)
+    }
+  }
+  private stop(){
     cancelAnimationFrame(this.raf)
-    if(!document.hidden){this.prev=0;this.raf=requestAnimationFrame(this.loop)}
+    window.clearInterval(this.watchdog)
+  }
+  private visible=()=>{
+    this.stop()
+    if(document.hidden)return
+    this.prev=0;this.due=0;this.sample=0;this.frames=0
+    this.lastCallback=performance.now()
+    this.raf=requestAnimationFrame(this.loop)
+    if(this.m.matches)return
+    // Some embedded browsers suspend animation callbacks even for a visible
+    // document. Keep one clock and replace a stalled request, never stack them.
+    this.watchdog=window.setInterval(()=>{
+      const stamp=performance.now()
+      if(document.hidden||stamp-this.lastCallback<240)return
+      cancelAnimationFrame(this.raf)
+      this.loop(stamp)
+    },250)
   }
   private orient=(e:DeviceOrientationEvent)=>{
     if(e.gamma==null||e.beta==null||this.m.matches)return
@@ -70,9 +111,10 @@ export class Stage {
   }
   private move=(e:PointerEvent)=>{
     if(this.m.matches||e.target!==this.canvas)return
+    this.busyUntil=this.now+.38
     this.tx=(e.clientX/this.w-.5)*23;this.ty=(e.clientY/this.h-.5)*16
-    if(this.now-this.lastDust>.026){
-      this.fx.scatter(e.clientX,e.clientY,3,1,55,'#ffce69');this.lastDust=this.now
+    if(this.now-this.lastDust>.04){
+      this.fx.scatter(e.clientX,e.clientY,2,1,55,'#ffce69');this.lastDust=this.now
     }
     if(e.pointerType==='mouse')this.canvas.style.cursor=this.hit(e.clientX,e.clientY)?'pointer':'crosshair'
   }
@@ -84,6 +126,7 @@ export class Stage {
   }
   private click=(e:MouseEvent)=>{
     const x=e.clientX,y=e.clientY, b=this.hit(x,y)
+    this.busyUntil=this.now+1.1;this.due=0
     if(b){
       this.popped.set(b.id,this.now);this.play('pop')
       this.fx.scatter(x,y,32,2,155,colors[b.color])
@@ -94,10 +137,11 @@ export class Stage {
   }
   replay=()=>{
     this.synced=false
-    this.fx.reset();this.popped.clear();this.next=1.05;this.lastDust=0
+    this.fx.reset();this.popped.clear();this.next=1.05;this.lastDust=0;this.busyUntil=0
     this.start=performance.now();this.prev=0;this.now=this.m.matches?14:0
     this.arrived=this.m.matches;this.onLand(this.arrived)
     this.sky(0,.77);this.sky(1,.97)
+    this.paint(0)
     this.visible()
   }
   private sky(i:number,age=0){
@@ -107,12 +151,25 @@ export class Stage {
     this.fx.fire(x,y,Math.min(this.w*(mobile?.31:.17),this.h*.27),this.now,[0,1,2,4,1,3][i%6],age)
   }
   private loop=(stamp:number)=>{
-    const dt=this.prev?Math.min((stamp-this.prev)/1000,.1):0
-    this.prev=stamp
+    if(document.hidden)return
     const remaining=(midnight-Date.now())/1000
+    const holiday=this.watching&&remaining<=10
+    this.lastCallback=stamp
+    // Maintain a high cadence for the countdown, entrance and interaction.
+    // Bound idle GPU work and redraw behind open dialogs only occasionally.
+    const active=this.now<landing+2.4||this.now<this.busyUntil||holiday
+    const hz=this.overlay&&!holiday?8:this.slow?30:active?60:30
+    const gap=1000/hz
+    if(stamp<this.due-1 && !(this.watching&&remaining<=0)){
+      this.raf=requestAnimationFrame(this.loop);return
+    }
+    this.due=this.due>0&&stamp-this.due<gap?this.due+gap:stamp+gap
+    const delta=this.prev?(stamp-this.prev)/1000:0
+    const dt=Math.max(0,Math.min(delta,.15))
+    this.prev=stamp
     if(this.watching && !this.synced && remaining<=landing && !this.m.matches){
       this.synced=true;this.arrived=false;this.onLand(false);this.popped.clear()
-      this.fx.reset();this.next=0;this.lastDust=0
+      this.fx.reset();this.next=0;this.lastDust=0;this.busyUntil=0
     }
     if(this.watching&&remaining<=0){
       this.watching=false
@@ -122,9 +179,9 @@ export class Stage {
     this.now=this.m.matches?this.now:Math.max(0,this.synced&&this.watching?landing-remaining:(stamp-this.start)/1000)
     if(!this.arrived&&this.now>=landing){
       this.arrived=true;this.onLand(true);this.play('land')
-      this.fx.scatter(this.w*.5,this.y,135*this.fx.quality,2,this.h*.59)
-      this.fx.scatter(this.w*.5,this.y,18,4,this.h*.46)
-      this.fx.scatter(this.w*.5,this.h*.83,13,3,105)
+      this.fx.scatter(this.w*.5,this.y,76*this.fx.quality,2,this.h*.59)
+      this.fx.scatter(this.w*.5,this.y,10,4,this.h*.46)
+      this.fx.scatter(this.w*.5,this.h*.83,8,3,105)
       for(let i=0;i<5;i++)this.fx.fire(this.w*(.12+i*.19),this.h*(i%2?.15:.31),this.h*.27,this.now,i,-.085*i)
     }
     if(!this.m.matches && this.now>=this.next){
@@ -132,16 +189,21 @@ export class Stage {
       if(remaining>0&&remaining<=10){
         this.fx.fire(this.w*(.1+Math.random()*.8),this.h*(.1+Math.random()*.42),this.h*.15,this.now)
         this.next=this.now+.52
-      }else this.next=this.now+1.28+Math.random()*.34
+      }else this.next=this.now+1.48+Math.random()*.4
       if(this.now>landing+3&&this.side%3===0)this.play('fire')
     }
     this.dx+=(this.tx-this.dx)*.065;this.dy+=(this.ty-this.dy)*.065
     if(!this.m.matches||dt===0)this.paint(dt)
-    if(dt>0){this.sample+=dt;this.frames++}
-    if(this.sample>=2){
-      const fps=this.frames/this.sample
-      this.fx.quality=Math.max(.36,Math.min(this.w<700?.68:1,this.fx.quality+(fps<43?-.2:fps>55?.1:0)))
-      this.sample=0;this.frames=0
+    if(!this.overlay && delta>0 && delta<.24){
+      this.sample+=delta;this.frames++
+      if(this.sample>=.6){
+        const fps=this.frames/this.sample
+        if(fps<hz*.74){
+          this.fx.quality=Math.max(.32,this.fx.quality-.25)
+          if(!this.slow){this.slow=true;this.resolution();this.paint(0)}
+        }
+        this.sample=0;this.frames=0
+      }
     }
     if(!this.m.matches)this.raf=requestAnimationFrame(this.loop)
   }
@@ -163,13 +225,16 @@ export class Stage {
     const wind=sin(t*1.75+id)*r*(end?.22:.63)
     c.bezierCurveTo(sx+wind,sy+len*.43,u-wind,sy+len*.59,sx+(u-sx)*attach,sy+len)
     c.stroke();c.translate(x,y);c.rotate(angle)
-    c.drawImage(this.skins[color],-r,-1.25*r,r*2,2.6*r);c.restore()
+    if(this.atlas.naturalWidth)c.drawImage(this.atlas,color*164,440,160,208,-r,-1.25*r,r*2,2.6*r)
+    else {c.fillStyle=colors[color];c.beginPath();c.arc(0,0,r,0,Math.PI*2);c.fill()}
+    c.restore()
     this.hits.push({id,x,y,r,color})
   }
   private paint(dt:number){
     const c=this.c,t=this.now,w=this.w,h=this.h,s=this.size,Y=this.y, state=sceneAt(t)
     const x=w*.5+this.dx*.21,y=Y+this.dy*.21,mobile=w/h<.9
-    this.hits=[]
+    const cue=cueTime(t)
+    this.hits.length=0
     c.clearRect(0,0,w,h)
     this.fx.ambient(c,w,h,t,this.dx,this.dy)
     this.fx.drawBursts(c,t)
@@ -188,14 +253,14 @@ export class Stage {
       const knot={x:bx+u*(.246*Math.cos(tilt)+.6*sin(tilt)),y:by+u*(.246*sin(tilt)-.6*Math.cos(tilt))}
       const high=Math.min(1.63,y/u-.316)
       for(let i=0;i<4;i++){
-        const f=ease((t-.36-i*.17)/1.32)
+        const f=ease((cue-.36-i*.17)/1.32)
         const pos=(i-1.5)*.43
         this.balloon(10+i,bx+u*(pos+sin(t*2+i)*.05),by-u*(high-(i%2===0?.29:0))-(1-f)*h*.35,u*.217*f,[2,1,0,3][i],pos*.48,knot,state.attached)
       }
       this.digit('6',bx,by,u,tilt)
-      if(a>0&&a<.94&&dt>0)this.fx.scatter(bx,by+dh*.41,2,1,116,'#ffcc71')
+      if(a>0&&a<.94&&dt>0)this.fx.scatter(bx,by+dh*.41,1,1,116,'#ffcc71')
     }
-    if(t>=5.15){
+    if(cue>=5.15){
       const by=y-(y+dh)*state.drop, bx=last+state.drop*s*.105
       if(t<landing){
         c.save();c.globalCompositeOperation='lighter'
@@ -203,7 +268,7 @@ export class Stage {
         tail.addColorStop(0,'#ffd580');tail.addColorStop(1,'#fa8a1700')
         c.fillStyle=tail;c.beginPath();c.moveTo(bx-u*.42,by);c.lineTo(bx+u*.32,by);c.lineTo(bx+u*.68,by-dh*1.6);c.fill()
         c.restore();this.fx.shine(c,bx,by+dh*.4,dh)
-        this.fx.scatter(bx+(Math.random()-.5)*u*.72,by-dh*.4,5,1,115,'#ffd468')
+        if(dt>0)this.fx.scatter(bx+(Math.random()-.5)*u*.72,by-dh*.4,3,1,115,'#ffd468')
       }
       this.digit('7',bx,by,u,state.drop*.15)
     }
@@ -217,7 +282,7 @@ export class Stage {
     })
     const after=t-landing
     if(after>=0&&after<6&&!this.m.matches){
-      for(let i=0;i<17;i++) {
+      for(let i=0;i<Math.ceil(11*this.fx.quality);i++) {
         const a=i*2.4
         this.balloon(20+i,w*(.5+sin(a)*.49)+sin(t*2+a)*27,h*(1.13-after*(.25+.16*(i%4)/3)+.13*sin(i)),Math.min(w,h)*(.016+.009*(i%4)),i%5,sin(a+t)*.2)
       }
@@ -232,8 +297,12 @@ export class Stage {
   private digit(n:Digit,x:number,y:number,w:number,angle:number){
     const c=this.c,h=w*218/164
     c.save();c.translate(x,y);c.rotate(angle)
-    c.drawImage(this.digits.get(n)!,-w*.5,-h*.5,w,h);c.restore()
+    if(this.atlas.naturalWidth){
+      c.drawImage(this.atlas,goldX[n],0,328,436,-w*.5,-h*.5,w,h)
+    }else{
+      c.fillStyle='#ffdc93';c.font='bold '+h*1.38+'px Georgia'
+      c.textAlign='center';c.textBaseline='middle';c.fillText(n,0,0,w)
+    }
+    c.restore()
   }
 }
-
-

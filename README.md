@@ -27,7 +27,7 @@ To generate a new portable copy after building, run `node portable.mjs`. Pass a 
 
 ## Experience
 
-- Visitors see the 2026 to 2027 sequence on arrival. Replay starts it again. The last 6.5 seconds before local midnight take priority over previews and replays. The 7 lands at midnight on 1 January 2027 using the visitor's device clock. Once midnight has passed, there is no countdown.
+- Visitors see the 2026 to 2027 sequence on arrival. Replay starts it again. The last 3.5 seconds before local midnight take priority over previews and replays. The 7 lands at midnight on 1 January 2027 using the visitor's device clock. Once midnight has passed, there is no countdown.
 - Click or tap the sky for fireworks. Select a balloon to burst it. Use the sound control to enable music and sound effects. Audio and animation pause while the page is hidden.
 - Select **A wish for you** to read the full letter. **Personalize** adds the recipient's name. Avijit Rana remains the sender.
 - Hosted pages use a `?to=` URL parameter. Names are visible to anyone with the link. On localhost and in the offline file, sharing sends the greeting text so recipients do not get an inaccessible local address. A public web address is required to share the interactive site with other people.
@@ -45,11 +45,11 @@ Netlify can use the included `netlify.toml`. Set the base directory to this fold
 | src/main.tsx | React shell, countdown, letter and sharing |
 | src/time.ts | Local date arithmetic and animation timing |
 | src/stage.ts | Rendering, parallax, interaction, playback and visibility |
-| src/materials.ts | Original vector numeral molds, gold finish and reflective balloon shading |
+| src/materials.ts | Sprite coordinates and light effects |
 | src/effects.ts | Fireworks, light trails, stars, confetti and particles |
 | src/audio.ts | Original melody, chords and synthetic effect sounds |
 | src/style.css | Responsive layout, animation and accessible controls |
-| public/ | Generated landscape and gold lettering, original star icon |
+| public/ | Compressed landscape, lettering, gold numeral and balloon sprites, star icon |
 | tests/ | Timing and simulated integration checks |
 
-The live scene uses a bounded pixel budget, adaptive particle counts and cached textures. Browser rendering and performance depend on the device. Check the production preview in the target browsers before a public launch, especially iOS fullscreen and motion permission behavior.
+The live scene uses pre-rendered gold and balloon textures, adaptive pixel and particle budgets, and cached fireworks. Playback targets 60 frames per second during the reveal and 30 during ambient motion. Open dialogs and hidden tabs reduce rendering further. Browser rendering and performance depend on the device. Check the production preview in the target browsers before a public launch, especially iOS fullscreen and motion permission behavior.

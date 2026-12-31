@@ -19,6 +19,7 @@ function app(width,height,offset=30,reduce=false){
   w.cancelAnimationFrame=i=>frames.delete(i)
   w.matchMedia=()=>({matches:reduce,addEventListener:noop})
   w.ResizeObserver=class{observe(){}disconnect(){}}
+  w.Image=class{naturalWidth=1312;width=1312}
   w.Path2D=class{}
   const ctx={createImageData:(x,y)=>({data:new Uint8ClampedArray(4*x*y)}),createLinearGradient:()=>({addColorStop:noop}),createRadialGradient:()=>({addColorStop:noop}),
     drawImage:(a,...args)=>{assert.ok(args.every(Number.isFinite));draws.push([a.width,...args])}}
@@ -48,7 +49,7 @@ function app(width,height,offset=30,reduce=false){
     return draws
   }
   async function click(s){assert.ok(q(s),s);q(s).click();await flush()}
-  return {w,d,q,flush,step,click,errors,get copy(){return copy},get tones(){return tones},close:()=>dom.window.close()}
+  return {w,d,q,flush,step,click,errors,advanceWithoutFrames:t=>{now=t},get frameCount(){return frames.size},get copy(){return copy},get tones(){return tones},close:()=>dom.window.close()}
 }
 for(const [width,height] of [[1440,900],[390,844],[768,1024],[844,390]]){
   test('production scene and controls '+width+'x'+height,async t=>{
@@ -56,12 +57,12 @@ for(const [width,height] of [[1440,900],[390,844],[768,1024],[844,390]]){
     const {q,step,click,w,d,flush}=a
     await flush();await flush()
     const first=await step(1)
-    assert.equal(first.filter(x=>x[0]===492).length,4)
+    assert.equal(first.filter(x=>x[0]===1312&&x[3]===328).length,4)
     assert.equal(q('.clock'),null)
-    const balloons=await step(2440)
-    assert.ok(balloons.filter(x=>x[0]===240).length>=12)
-    assert.equal((await step(5480)).filter(x=>x[0]===492).length,4)
-    await step(6520);assert.ok(q('.welcome'))
+    const balloons=await step(1210)
+    assert.ok(balloons.filter(x=>x[0]===1312&&x[3]===160).length>=12)
+    assert.equal((await step(3020)).filter(x=>x[0]===1312&&x[3]===328).length,4)
+    await step(3520);assert.ok(q('.welcome'))
     await step(14300)
     await click('.sound');assert.equal(q('.sound').textContent.trim(),'Sound on')
     assert.ok(a.tones>0)
@@ -69,10 +70,10 @@ for(const [width,height] of [[1440,900],[390,844],[768,1024],[844,390]]){
     q('canvas').dispatchEvent(new w.MouseEvent('click',{clientX:width*.016,clientY:height*.625,bubbles:true}))
     assert.ok(a.tones>count)
     const popped=await step(14345)
-    assert.equal(popped.filter(x=>x[0]===240).length,7)
+    assert.equal(popped.filter(x=>x[0]===1312&&x[3]===160).length,7)
     q('canvas').dispatchEvent(new w.MouseEvent('click',{clientX:width/2,clientY:height/2,bubbles:true}))
     q('canvas').dispatchEvent(new w.MouseEvent('pointermove',{clientX:120,clientY:120,bubbles:true}))
-    assert.ok((await step(14700)).filter(x=>x[0]===660).length>=2)
+    assert.ok((await step(14700)).filter(x=>x[0]===420).length>=2)
     await click('.sound');assert.equal(q('.sound').textContent.trim(),'Sound off')
     await click('.tools button');assert.ok(d.fullscreenElement)
     await click('.tools button');assert.equal(d.fullscreenElement,null)
@@ -102,16 +103,40 @@ test('crossing midnight resets the year and removes countdown',async t=>{
   await a.flush();await a.flush()
   const at=async now=>{await a.step(now);a.d.dispatchEvent(new a.w.Event('visibilitychange'));await a.flush()}
   await at(110010);assert.equal(a.q('.pulse').textContent,'10')
-  await at(113520);assert.ok(a.q('.intro'))
+  await at(116520);assert.ok(a.q('.intro'))
   await at(119700);assert.equal(a.q('.pulse').textContent,'1')
   await at(120000);assert.ok(a.q('.welcome'));assert.equal(a.q('.clock'),null)
   const later=await a.step(125000)
-  assert.ok(later.some(x=>x[0]===660))
+  assert.ok(later.some(x=>x[0]===420))
   assert.deepEqual(a.errors,[])
 })
 test('reduced motion displays the final greeting without a continuous loop',async t=>{
   const a=app(320,568,50,true);t.after(a.close)
   await a.flush();await a.flush();await a.step(100);assert.ok(a.q('.welcome'))
   assert.equal((await a.step(145)).length,0)
+  assert.deepEqual(a.errors,[])
+})
+test('slow callbacks still reveal 2027 and do not spawn duplicate render loops',async t=>{
+  const a=app(1366,768);t.after(a.close)
+  await a.flush();await a.flush()
+  a.advanceWithoutFrames(3600)
+  await new Promise(resolve=>setTimeout(resolve,340))
+  assert.ok(a.q('.welcome'))
+  assert.equal(a.frameCount,1)
+  Object.defineProperty(a.d,'hidden',{value:true,configurable:true})
+  a.d.dispatchEvent(new a.w.Event('visibilitychange'))
+  assert.equal(a.frameCount,0)
+})
+test('idle frames are bounded and slow rendering lowers the pixel budget',async t=>{
+  const a=app(1920,1080);t.after(a.close)
+  await a.flush();await a.flush()
+  const canvas=a.q('canvas')
+  const area=()=>canvas.width*canvas.height
+  assert.ok(area()<=1573000)
+  await a.step(9100)
+  assert.equal((await a.step(9107)).length,0)
+  for(let ms=9180;ms<=9900;ms+=80)await a.step(ms)
+  assert.ok(area()<635000)
+  assert.equal(a.frameCount,1)
   assert.deepEqual(a.errors,[])
 })

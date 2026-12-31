@@ -56,6 +56,7 @@ function App(){
     return ()=>{stage.current?.destroy();sound.destroy();document.removeEventListener('fullscreenchange',onFull);document.removeEventListener('visibilitychange',sound.visibility)}
   },[])
   useEffect(()=>{
+    stage.current?.setOverlay(!!panel)
     if(panel)dialog.current?.showModal()
     else dialog.current?.close()
     copy(false)
